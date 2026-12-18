@@ -83,6 +83,15 @@ test('packaged .vsix meets Open VSX and VS Code Marketplace requirements', () =>
   assert.equal(locales.en['view.name'], 'Context');
   assert.equal(locales.vi['view.name'], 'Ngữ cảnh');
 
+  // These are copyable code samples and field names, not translated prose.
+  const pricingLiterals = (locale) =>
+    Array.from(locales[locale]['config.modelPricing'].matchAll(/`([^`]+)`/g), ([, literal]) => literal).sort();
+  const englishPricingLiterals = pricingLiterals('en');
+  const pricingExample = englishPricingLiterals.find((literal) => literal.startsWith('{'));
+  assert.ok(pricingExample, 'English model pricing needs a JSON example');
+  assert.doesNotThrow(() => JSON.parse(pricingExample), 'model pricing example needs valid JSON');
+  assert.deepEqual(pricingLiterals('vi'), englishPricingLiterals, 'Vietnamese model pricing code literals drifted');
+
   // Synced sidecar/asset copies inside the .vsix match their source files byte-for-byte.
   for (const [src, entryName] of [
     ['sidecars/context_monitor/parser.mjs', 'extension/shared/parser.mjs'],
