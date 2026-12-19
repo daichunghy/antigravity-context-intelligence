@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import Module, { createRequire } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -459,4 +459,78 @@ test('Auto mode stays on the parent session when a subagent transcript is writte
   vscode.window.showQuickPick = async () => undefined;
   await calls.commands.get('antigravityContextMonitor.selectSession')();
   assert.equal(refreshes(), before + 2);
+});
+
+test('VS Code toolbar refresh reloads a visible picker even when its active session is unchanged', async (t) => {
+  const stale = 'dddddddd-1111-2222-3333-444444444444';
+  const root = mkdtempSync(join(tmpdir(), 'agy-ext-refresh-'));
+  const keys = ['HOME', 'USERPROFILE', 'ANTIGRAVITY_EXECUTABLE_DATA_DIR', 'AGY_CTX_DISABLE_USAGE'];
+  const savedEnv = Object.fromEntries(keys.map((key) => [key, process.env[key]]));
+  const originalLoad = Module._load;
+  let ext;
+  t.after(() => {
+    ext?.deactivate();
+    Module._load = originalLoad;
+    for (const [key, value] of Object.entries(savedEnv)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    rmSync(root, { recursive: true, force: true });
+  });
+  const home = join(root, 'synthetic-home');
+  const dataDir = join(home, '.gemini', 'antigravity');
+  for (const [id, title, minutesAgo] of [[ID, 'Fixture active task', 0], [stale, 'Fixture older task', 5]]) {
+    const logs = join(dataDir, 'brain', id, '.system_generated', 'logs');
+    mkdirSync(logs, { recursive: true });
+    const transcript = join(logs, 'transcript_full.jsonl');
+    writeFileSync(transcript, [
+      { step_index: 0, type: 'USER_INPUT', source: 'USER_EXPLICIT', content: '<USER_REQUEST>\n' + title + '\n</USER_REQUEST>' },
+      { step_index: 1, type: 'PLANNER_RESPONSE', model: 'gemini-4-neon-high', input_tokens: 30000, cache_read_tokens: 0, output_tokens: 200 },
+    ].map((step) => JSON.stringify(step)).join('\n') + '\n');
+    const mtime = new Date(Date.now() - minutesAgo * 60_000);
+    utimesSync(transcript, mtime, mtime);
+  }
+  Object.assign(process.env, {
+    HOME: home,
+    USERPROFILE: home,
+    ANTIGRAVITY_EXECUTABLE_DATA_DIR: join(dataDir, 'sidecar_data', 'test'),
+    AGY_CTX_DISABLE_USAGE: '1',
+  });
+
+  const { pkg, vsixPath } = buildVsix();
+  const installDir = join(root, 'installed-extension');
+  installVsix(vsixPath, installDir);
+  const { vscode, calls } = makeVscodeStub({ pollIntervalMs: 30000 });
+  Module._load = function load(request, ...rest) {
+    return request === 'vscode' ? vscode : originalLoad.call(this, request, ...rest);
+  };
+  ext = require(join(installDir, pkg.main));
+  ext.activate({ extensionPath: installDir, extensionUri: { fsPath: installDir }, subscriptions: [] });
+  await waitFor(() => calls.statusBar.text.includes('%'), 'initial status bar update');
+
+  const { view, posted, send } = makeWebviewView();
+  calls.views.get('antigravityContextMonitor.view').resolveWebviewView(view);
+  const requestList = async (reqId) => {
+    await send({ type: 'sessions', method: 'GET', reqId, query: { q: 'Fixture' } });
+    const msg = await waitFor(() => posted.find((m) => m.type === 'sessionsResult' && m.reqId === reqId), 'picker reply');
+    assert.equal(msg.error, undefined);
+    return msg.data;
+  };
+  const before = await requestList(1);
+  assert.equal(before.current, ID);
+  assert.deepEqual(before.sessions.map((s) => s.id), [ID, stale]);
+
+  rmSync(join(dataDir, 'brain', stale), { recursive: true });
+  const refresh = calls.commands.get('antigravityContextMonitor.refresh');
+  const requests = () => posted.filter((m) => m.type === 'forceRefresh').length;
+  await refresh();
+  assert.equal(requests(), 1, 'manual refresh asks the visible pane to reload the picker');
+  const after = await requestList(2);
+  assert.equal(after.current, before.current);
+  assert.equal(after.pinned, before.pinned);
+  assert.deepEqual(after.sessions.map((s) => s.id), [ID]);
+
+  view.visible = false;
+  await refresh();
+  assert.equal(requests(), 1, 'do not refresh a hidden picker; visibility restores it already');
 });

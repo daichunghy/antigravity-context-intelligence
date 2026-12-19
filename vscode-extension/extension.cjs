@@ -797,6 +797,8 @@ function activate(context) {
   context.subscriptions.push(
     vscode.commands.registerCommand('antigravityContextMonitor.refresh', async () => {
       await tick({ force: true });
+      // A snapshot of the same active session does not reload the picker's list.
+      if (webviewVisible()) webviewViewRef.webview.postMessage({ type: 'forceRefresh' });
     }),
   );
 
