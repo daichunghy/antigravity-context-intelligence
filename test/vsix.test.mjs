@@ -81,7 +81,13 @@ test('packaged .vsix meets Open VSX and VS Code Marketplace requirements', () =>
     for (const key of keys) assert.ok(locales[locale][key]?.trim(), `${locale}: missing label ${key}`);
   }
   assert.equal(locales.en['view.name'], 'Context');
-  assert.equal(locales.vi['view.name'], 'Ngữ cảnh');
+  assert.equal(locales.vi['view.name'], 'Context');
+  assert.equal(locales.vi['view.container'], 'Context Intelligence');
+  assert.match(locales.vi['command.open'], /Context Intelligence/);
+  assert.match(locales.vi['config.showStatusBar'], /\bcontext\b/);
+  assert.match(locales.vi['config.pollIntervalMs'], /\btranscript\b/);
+  assert.match(locales.vi['config.showCacheIndicator'], /\bprompt cache\b/);
+  assert.match(locales.vi['config.modelPricing'], /ID mô hình/);
 
   // These are copyable code samples and field names, not translated prose.
   const pricingLiterals = (locale) =>
